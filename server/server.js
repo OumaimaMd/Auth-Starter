@@ -1,9 +1,13 @@
+import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import 'dotenv/config';
+import mongoose from 'mongoose';
+
 import aiRoutes from './routes/aiRoutes.js';
+import User from './models/User.js';
+import Article from './models/Article.js';
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -24,120 +28,245 @@ app.use(cors({
     return callback(new Error('Origine bloquée par CORS_ORIGINS'));
   }
 }));
+
 app.use(express.json());
 app.use('/api/ai', aiRoutes);
-// Compte test pre-enregistre : etudiant@polytecsousse.tn / mern2026
-const users = [
-  {
-    id: 1,
-    name: 'Dr. Abdelweheb GUEDDES',
-    email: 'etudiant@polytecsousse.tn',
-    passwordHash: bcrypt.hashSync('mern2026', 10),
-    role: 'author'
-  }
-];
-
-let articles = [
-  {
-    id: 1,
-    titre: 'Securite Stateless avec JWT',
-    auteur: 'Dr. Abdelweheb GUEDDES',
-    categorie: 'Cybersecurite',
-    contenu: 'Un jeton JWT signe avec HMAC-SHA256 permet au serveur Express de verifier l identite du client sans stocker de session en RAM.'
-  },
-  {
-    id: 2,
-    titre: 'Gestion de Session dans Redux Toolkit',
-    auteur: 'Ing. Slim',
-    categorie: 'Architecture',
-    contenu: 'Stocker { user, token } dans un authSlice Redux permet de suivre auth/loginSuccess et auth/logout en direct dans Redux DevTools.'
-  },
-  {
-    id: 3,
-    titre: 'Composant Sentinelle ProtectedRoute',
-    auteur: 'Dr. Abdelweheb GUEDDES',
-    categorie: 'Front-End',
-    contenu: 'Un wrapper de 8 lignes lit state.auth.user via useSelector() et redirige les visiteurs non connectes vers /login.'
-  }
-];
 
 function protect(req, res, next) {
   const authHeader = req.headers.authorization;
+
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ message: 'Acces refuse : jeton JWT manquant.' });
+    return res.status(401).json({
+      message: 'Acces refuse : jeton JWT manquant.'
+    });
   }
+
   const token = authHeader.split(' ')[1];
+
   try {
     req.user = jwt.verify(token, JWT_SECRET);
-    next();
-  } catch (err) {
-    return res.status(401).json({ message: 'Jeton JWT invalide ou expire.' });
+    return next();
+  } catch {
+    return res.status(401).json({
+      message: 'Jeton JWT invalide ou expire.'
+    });
   }
 }
 
 app.post('/api/auth/register', async (req, res) => {
-  const { name, email, password } = req.body;
-  if (!name || !email || !password) {
-    return res.status(400).json({ message: 'Tous les champs sont obligatoires.' });
+  try {
+    const { name, password } = req.body;
+    const email = req.body.email?.trim().toLowerCase();
+
+    if (!name || !email || !password) {
+      return res.status(400).json({
+        message: 'Tous les champs sont obligatoires.'
+      });
+    }
+
+    const existingUser = await User.findOne({ email });
+    if (existingUser) {
+      return res.status(400).json({
+        message: 'Cet email est deja enregistre.'
+      });
+    }
+
+    const passwordHash = await bcrypt.hash(password, 10);
+    const user = await User.create({
+      name,
+      email,
+      passwordHash,
+      role: 'author'
+    });
+
+    const userPublic = {
+      id: user._id.toString(),
+      name: user.name,
+      email: user.email,
+      role: user.role
+    };
+
+    const token = jwt.sign(userPublic, JWT_SECRET, { expiresIn: '2h' });
+    return res.status(201).json({ token, user: userPublic });
+  } catch (err) {
+    console.error('Erreur inscription :', err.message);
+    return res.status(500).json({
+      message: 'Erreur lors de l’inscription.'
+    });
   }
-  if (users.find((u) => u.email === email)) {
-    return res.status(400).json({ message: 'Cet email est deja enregistre.' });
-  }
-  const passwordHash = await bcrypt.hash(password, 10);
-  const newUser = { id: Date.now(), name, email, passwordHash, role: 'author' };
-  users.push(newUser);
-  const userPublic = { id: newUser.id, name: newUser.name, email: newUser.email, role: newUser.role };
-  const token = jwt.sign(userPublic, JWT_SECRET, { expiresIn: '2h' });
-  res.status(201).json({ token, user: userPublic });
 });
 
 app.post('/api/auth/login', async (req, res) => {
-  const { email, password } = req.body;
-  const user = users.find((u) => u.email === email);
-  if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
-    return res.status(401).json({ message: 'Email ou mot de passe incorrect.' });
+  try {
+    const email = req.body.email?.trim().toLowerCase();
+    const user = await User.findOne({ email });
+
+    if (!user || !(await bcrypt.compare(req.body.password, user.passwordHash))) {
+      return res.status(401).json({
+        message: 'Email ou mot de passe incorrect.'
+      });
+    }
+
+    const userPublic = {
+      id: user._id.toString(),
+      name: user.name,
+      email: user.email,
+      role: user.role
+    };
+
+    const token = jwt.sign(userPublic, JWT_SECRET, { expiresIn: '2h' });
+    return res.status(200).json({ token, user: userPublic });
+  } catch (err) {
+    console.error('Erreur connexion :', err.message);
+    return res.status(500).json({
+      message: 'Erreur lors de la connexion.'
+    });
   }
-  const userPublic = { id: user.id, name: user.name, email: user.email, role: user.role };
-  const token = jwt.sign(userPublic, JWT_SECRET, { expiresIn: '2h' });
-  res.status(200).json({ token, user: userPublic });
 });
 
-app.get('/api/articles', (req, res) => res.status(200).json(articles));
-
-app.get('/api/articles/:id', (req, res) => {
-  const article = articles.find((a) => a.id === parseInt(req.params.id, 10));
-  if (!article) return res.status(404).json({ message: 'Article introuvable.' });
-  res.status(200).json(article);
-});
-
-app.post('/api/articles', protect, (req, res) => {
-  const { titre, categorie, contenu } = req.body;
-  if (!titre || !contenu) {
-    return res.status(400).json({ message: 'Titre et contenu requis.' });
+app.get('/api/articles', async (_req, res) => {
+  try {
+    const articles = await Article.find().sort({ createdAt: -1 });
+    return res.status(200).json(articles);
+  } catch (err) {
+    console.error('Erreur chargement articles :', err.message);
+    return res.status(500).json({
+      message: 'Erreur chargement articles.'
+    });
   }
-  const nouvelArticle = {
-    id: Date.now(),
-    titre,
-    categorie: categorie || 'Cybersecurite',
-    auteur: req.user.name,
-    contenu
-  };
-  articles = [nouvelArticle, ...articles];
-  res.status(201).json(nouvelArticle);
 });
 
-app.delete('/api/articles/:id', protect, (req, res) => {
-  const id = parseInt(req.params.id, 10);
-  articles = articles.filter((a) => a.id !== id);
-  res.status(200).json({ message: 'Article supprime.', id });
+app.get('/api/articles/:id', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(404).json({ message: 'Article introuvable.' });
+    }
+
+    const article = await Article.findById(req.params.id);
+    if (!article) {
+      return res.status(404).json({ message: 'Article introuvable.' });
+    }
+
+    return res.status(200).json(article);
+  } catch (err) {
+    console.error('Erreur chargement article :', err.message);
+    return res.status(500).json({
+      message: 'Erreur chargement article.'
+    });
+  }
 });
-app.get('/api/health', (req, res) => {
+
+app.post('/api/articles', protect, async (req, res) => {
+  try {
+    const { titre, categorie, contenu } = req.body;
+
+    if (!titre || !contenu) {
+      return res.status(400).json({
+        message: 'Titre et contenu requis.'
+      });
+    }
+
+    const article = await Article.create({
+      titre,
+      categorie: categorie || 'Cybersecurite',
+      auteur: req.user.name,
+      contenu
+    });
+
+    return res.status(201).json(article);
+  } catch (err) {
+    console.error('Erreur publication :', err.message);
+    return res.status(500).json({
+      message: 'Erreur lors de la publication.'
+    });
+  }
+});
+
+app.delete('/api/articles/:id', protect, async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(404).json({ message: 'Article introuvable.' });
+    }
+
+    const article = await Article.findByIdAndDelete(req.params.id);
+    if (!article) {
+      return res.status(404).json({ message: 'Article introuvable.' });
+    }
+
+    return res.status(200).json({
+      message: 'Article supprime.',
+      id: req.params.id
+    });
+  } catch (err) {
+    console.error('Erreur suppression :', err.message);
+    return res.status(500).json({
+      message: 'Erreur lors de la suppression.'
+    });
+  }
+});
+
+app.get('/api/health', (_req, res) => {
   res.status(200).json({
     status: 'OK',
+    database: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
     uptimeSeconds: Math.floor(process.uptime())
   });
 });
-app.listen(PORT, () => {
-  console.log(`[API Express + JWT] Serveur actif sur http://localhost:${PORT}`);
-  console.log('Compte test : etudiant@polytecsousse.tn / mern2026');
-});
+
+async function seedDatabase() {
+  const email = 'etudiant@polytecsousse.tn';
+
+  await User.updateOne(
+    { email },
+    {
+      $setOnInsert: {
+        name: 'Dr. Abdelweheb GUEDDES',
+        email,
+        passwordHash: await bcrypt.hash('mern2026', 10),
+        role: 'author'
+      }
+    },
+    { upsert: true }
+  );
+
+  if (await Article.countDocuments() === 0) {
+    await Article.insertMany([
+      {
+        titre: 'Securite Stateless avec JWT',
+        auteur: 'Dr. Abdelweheb GUEDDES',
+        categorie: 'Cybersecurite',
+        contenu: 'Un jeton JWT signe avec HMAC-SHA256 permet au serveur Express de verifier l identite du client sans stocker de session en RAM.'
+      },
+      {
+        titre: 'Gestion de Session dans Redux Toolkit',
+        auteur: 'Ing. Slim',
+        categorie: 'Architecture',
+        contenu: 'Stocker user et token dans un authSlice Redux permet de suivre auth/loginSuccess et auth/logout.'
+      },
+      {
+        titre: 'Composant Sentinelle ProtectedRoute',
+        auteur: 'Dr. Abdelweheb GUEDDES',
+        categorie: 'Front-End',
+        contenu: 'ProtectedRoute lit state.auth.user et redirige les visiteurs non connectes vers /login.'
+      }
+    ]);
+  }
+}
+
+async function startServer() {
+  try {
+    await mongoose.connect(process.env.MONGO_URI);
+    await seedDatabase();
+
+    console.log('MongoDB Atlas connecté.');
+
+    app.listen(PORT, () => {
+      console.log(`Serveur actif sur le port ${PORT}`);
+    });
+  } catch (err) {
+    console.error('Erreur de démarrage :', err.message);
+    process.exit(1);
+  }
+}
+
+startServer();
