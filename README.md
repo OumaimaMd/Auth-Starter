@@ -15,3 +15,8 @@ npm run server
 npm run dev
 ```
 Compte de test : `etudiant@polytecsousse.tn` / `mern2026`.
+## Déploiement
+
+- Frontend Vercel : https://auth-starter-gamma.vercel.app/
+- API Render : https://auth-starter-wid5.onrender.com
+- Santé API : https://auth-starter-wid5.onrender.com/api/health
